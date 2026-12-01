@@ -4,7 +4,7 @@
 
 Analysis of 208,799 shipments across nine transportation modes, three regions and five manufacturing sites, 2022–2024.
 
-![Freight spend visibility after shipment](charts/accrual_exposure.png)
+![Each transport family as a share of the total](charts/mode_share.png)
 
 ---
 
@@ -24,7 +24,7 @@ Median lag is 12 days, but the mean is 20.6 and the 90th percentile is 53. The d
 
 ## Where the exposure actually sits
 
-![Spend and invoice lag by mode](charts/spend_vs_lag_by_mode.png)
+![Median invoice lag against average invoice amount, one dot per mode](charts/mode_profile.png)
 
 The lag is not spread evenly across the network. It is concentrated almost entirely in ocean freight.
 
@@ -43,7 +43,7 @@ That reframes the problem. This is not a general accounts-payable issue requirin
 
 ## Seasonality
 
-![Monthly freight spend by year](charts/seasonality.png)
+![Monthly freight spend by year](charts/monthly_invoice_by_year.png)
 
 Spend climbs steadily from January to a November peak, then falls by roughly half in December — the same shape in all three years. Spend also grew substantially across the period: January went from $28.8M in 2022 to $59.0M in 2024.
 
@@ -66,14 +66,34 @@ Lag and average cost are effectively identical across regions. The variation is 
 | Missing division | 22,956 | Kept — no pattern found against cost, mode or region, and dropping 11% of records to tidy one dimension would bias the spend totals |
 | Missing site | 8,250 | Kept, same reasoning |
 | Missing mode | 642 | Kept; excluded only from the mode-level breakdown |
-| Negative invoice lag | handful | Dropped — an invoice cannot precede its shipment |
+| Negative invoice lag | 0 | Checked for, none found — no invoice precedes its shipment |
+
+## The dashboard
+
+The same questions, built for someone who has to use them rather than read them. Four pages with slicers on year, mode, region, city and division.
+
+![Power BI overview page](images/powerbi_overview.png)
+
+Spend by mode and region, with per-city invoice totals and average delay beside it.
+
+![Power BI delay analysis page](images/powerbi_delay_analysis.png)
+
+Average delay by mode with standard deviation, and the full delay distribution per mode.
+
+![Power BI forecasting page](images/powerbi_forecast.png)
+
+Monthly transportation cost with a 12-month forecast and confidence bounds.
+
+The notebook is where the numbers come from; this is how a planner would actually interrogate them.
+
+---
 
 ## What's in here
 
-- `notebooks/` — exploratory analysis: invoice lag construction, null investigation, mode and region breakdowns
-- `power BI/` — interactive dashboard with full ETL and data model: overview metrics, delay analysis by mode and region, time-series with seasonality
+- `notebooks/` — the working analysis: null investigation, invoice lag construction, delay distributions, the accrual exposure curve, and the mode and region breakdowns behind every figure above
+- `power BI/` — the dashboard file itself, with the full ETL and data model behind the pages above
 - `video/` — walkthrough of the dashboard
-- `src/charts.py` — the three charts above
+- `src/charts.py` — the two mode charts above; the seasonality chart is saved by the notebook
 - `data/` — the transportation extract
 
 ## Stack

@@ -1,119 +1,113 @@
-import sys, os
-import pandas as pd, numpy as np
-import matplotlib.pyplot as plt
-from matplotlib.ticker import FuncFormatter
+# Charts for the README. Same code and the same style as the notebook, so the two agree.
+# Run from the repo root:  py -3.13 src/charts.py
 
-sys.path.insert(0, os.path.dirname(__file__))
-from viz_style import apply, finish, SEQ, CAT, GRAY_RULE, GRAY_NOTE, INK
+import pandas as pd
+import numpy as np
+from plotnine import *
 
-apply()
-d = pd.read_csv("data/tr_data_22_24.csv")
-d["shipping_date"] = pd.to_datetime(d.shipping_date)
-d["invoice_date"] = pd.to_datetime(d.invoice_date)
-d["lag"] = (d.invoice_date - d.shipping_date).dt.days
-d = d[d.lag >= 0]
-total = d.usda_invoice_amount.sum()
+df = pd.read_csv("data/tr_data_22_24.csv")
 
-# ── chart 1: the accrual exposure curve ─────────────────────────────────────
-days = np.arange(0, 121)
-pct = [100 * d.loc[d.lag > n, "usda_invoice_amount"].sum() / total for n in days]
+df["shipping_date"] = pd.to_datetime(df["shipping_date"])
+df["invoice_date"] = pd.to_datetime(df["invoice_date"])
+df["delay_days"] = (df["invoice_date"] - df["shipping_date"]).dt.days
 
-fig, ax = plt.subplots(figsize=(10, 5.8))
-ax.plot(days, pct, color=SEQ[1], lw=2.4, zorder=3)
-ax.fill_between(days, pct, color=SEQ[1], alpha=.12, zorder=2)
 
-at30 = 100 * d.loc[d.lag > 30, "usda_invoice_amount"].sum() / total
-ax.axvline(30, color=GRAY_RULE, lw=1.6, ls="--", zorder=4)
-ax.scatter([30], [at30], color=CAT[1], s=70, zorder=5)
-ax.annotate(f"At the 30-day close,\n{at30:.0f}% of spend is still uninvoiced",
-            xy=(31, at30), xytext=(45, 74), color=INK, fontsize=12,
-            arrowprops=dict(arrowstyle="-", color=GRAY_NOTE, lw=1))
-
-ax.set_xlim(0, 120)
-ax.set_ylim(0, 102)
-ax.yaxis.set_major_formatter(FuncFormatter(lambda v, p: f"{v:.0f}%"))
-ax.set_ylabel("Share of Freight Spend Not Yet Invoiced")
-ax.set_xlabel("Days Since Shipment")
-finish(fig, ax,
-       "Freight Spend Visibility After Shipment",
-       "More Than Half the Month's Cost Is Invisible at Close",
-       source="Data : tr_data_22_24.csv · 208,799 shipments · $2.67B total spend")
-fig.savefig("charts/accrual_exposure.png", dpi=170)
-plt.close(fig)
-
-# ── chart 2: where the exposure sits ────────────────────────────────────────
-m = (d.groupby("mode")
-       .agg(spend=("usda_invoice_amount", "sum"), median_lag=("lag", "median"))
-       .assign(spend_m=lambda x: x.spend / 1e6)
-       .sort_values("spend_m", ascending=False))
-
-fig, ax = plt.subplots(figsize=(10, 5.8))
-ocean = m.index.isin(["less_container_load", "full_container_load"])
-ax.scatter(m.median_lag[ocean], m.spend_m[ocean], s=190,
-           color=CAT[1], zorder=4, edgecolors="white", linewidths=.8,
-           label="Ocean freight")
-ax.scatter(m.median_lag[~ocean], m.spend_m[~ocean], s=130,
-           color=SEQ[1], zorder=3, edgecolors="white", linewidths=.8,
-           label="Air, road and parcel")
-
-# label only the modes that carry real spend; the rest cluster and collide
-offsets = {
-    "less_container_load": (11, -4),
-    "full_container_load": (11, -4),
-    "less_truck_load":     (11, -2),
-    "truck_load":          (11, 8),
-    "exp_air":             (11, -16),
+# Grouping the nine modes into ocean, road and air
+family_map = {
+    "less_container_load": "Ocean",
+    "full_container_load": "Ocean",
+    "truck_load": "Road",
+    "less_truck_load": "Road",
+    "parcel_grund": "Road",
+    "other": "Road",
+    "exp_air": "Air",
+    "std_air": "Air",
+    "parcel_air": "Air",
 }
-for name, (dx, dy) in offsets.items():
-    r = m.loc[name]
-    ax.annotate(name.replace("_", " "), xy=(r.median_lag, r.spend_m),
-                xytext=(dx, dy), textcoords="offset points",
-                color=INK, fontsize=11,
-                ha="left" if dx > 0 else "right")
 
-ax.annotate("std air, parcel and other:\nunder $30M each, invoiced within 8 days",
-            xy=(4, 15), xytext=(14, 300), color=INK, fontsize=11,
-            arrowprops=dict(arrowstyle="-", color=GRAY_NOTE, lw=1))
+df["family"] = df["mode"].map(family_map)
+fam_df = df.dropna(subset=["family"])
 
-ax.set_xlim(-4, 72)
-ax.set_ylim(-70, 1600)
-ax.yaxis.set_major_formatter(FuncFormatter(lambda v, p: f"${v:,.0f}M"))
-ax.set_ylabel("Total Spend, 2022-2024")
-ax.set_xlabel("Median Days From Shipment to Invoice")
-finish(fig, ax,
-       "Spend and Invoice Lag by Transportation Mode",
-       "The Two Slowest-Invoicing Modes Carry 84% of the Spend",
-       source="Data : tr_data_22_24.csv · 208,799 shipments")
-fig.savefig("charts/spend_vs_lag_by_mode.png", dpi=170)
-plt.close(fig)
 
-# ── chart 3: seasonality, in the original three-year form ───────────────────
-d["year"] = d.shipping_date.dt.year
-d["month"] = d.shipping_date.dt.month
-pv = d.pivot_table(index="month", columns="year",
-                   values="usda_invoice_amount", aggfunc="sum") / 1e6
+# Chart 1 - volume against money, as a share of the total
+share = fam_df.groupby("family", as_index=False).agg(
+    shipments=("usda_invoice_amount", "size"),
+    spend=("usda_invoice_amount", "sum"),
+)
 
-fig, ax = plt.subplots(figsize=(10, 5.8))
-for colour, year in zip(SEQ, sorted(pv.columns)):
-    ax.plot(pv.index, pv[year], color=colour, lw=2.2, label=str(year), zorder=3)
+share["Share of all shipments"] = share["shipments"] / share["shipments"].sum() * 100
+share["Share of all freight spend"] = share["spend"] / share["spend"].sum() * 100
 
-ax.axvline(11, color=GRAY_RULE, lw=1.4, ls="--", zorder=2)
-ax.annotate("Spend collapses in December\nacross all three years",
-            xy=(11.5, 60), xytext=(6.6, 118), color=INK, fontsize=11.5,
-            arrowprops=dict(arrowstyle="-", color=GRAY_NOTE, lw=1))
+composition = share.melt(
+    id_vars="family",
+    value_vars=["Share of all shipments", "Share of all freight spend"],
+    var_name="measure",
+    value_name="pct",
+)
+composition["label"] = (
+    composition["family"] + "\n" + composition["pct"].round(0).astype(int).astype(str) + "%"
+)
 
-ax.set_xticks(range(1, 13))
-ax.set_xticklabels(["Jan","Feb","Mar","Apr","May","Jun",
-                    "Jul","Aug","Sep","Oct","Nov","Dec"])
-ax.yaxis.set_major_formatter(FuncFormatter(lambda v, p: f"${v:,.0f}M"))
-ax.set_ylabel("Freight Spend")
-ax.set_xlabel("Month Shipped")
-finish(fig, ax,
-       "Monthly Freight Spend by Year",
-       "Spend Builds to a November Peak, Then Drops by Half",
-       source="Data : tr_data_22_24.csv",
-       legend_title="Year")
-fig.savefig("charts/seasonality.png", dpi=170)
-plt.close(fig)
+p1 = (
+    ggplot(composition, aes(x="measure", y="pct", fill="family"))
+    + geom_bar(stat="identity", width=0.45)
+    + geom_text(aes(label="label"), position=position_stack(vjust=0.5), color="white", size=10)
+    + coord_flip()
+    + theme_tufte()
+    + labs(
+        title="Each Transport Family as a Share of the Total \nRoad Does the Volume, Ocean Does the Money",
+        x="",
+        y="Share of Total",
+        fill="",
+        caption="Data :tr_data_22_24.csv ",
+    )
+    + scale_y_continuous(labels=lambda l: [f"{x:.0f}%" for x in l])
+    + scale_fill_manual(values=["#6AAFE0", "#081468", "#4b4de6"])
+    + theme(legend_position="top")
+    + theme(figure_size=(12, 5))
+)
 
-print("3 charts written")
+ggsave(p1, filename="charts/mode_share.png", height=5, width=12, units="in", dpi=200)
+
+
+# Chart 2 - delay and cost on the same picture, one dot per mode
+mode_profile = fam_df.groupby("mode", as_index=False).agg(
+    median_lag=("delay_days", "median"),
+    avg_invoice=("usda_invoice_amount", "mean"),
+)
+
+nudge = {
+    "less_container_load": (-3, -4200),
+    "full_container_load": (-2, -4000),
+    "exp_air": (0, 3000),
+    "truck_load": (0, 2600),
+    "less_truck_load": (3.5, 0),
+    "std_air": (0, -2600),
+    "parcel_air": (-4, 1600),
+    "parcel_grund": (-5, -1600),
+    "other": (0, -2600),
+}
+
+mode_profile["label_x"] = mode_profile.apply(lambda r: r["median_lag"] + nudge[r["mode"]][0], axis=1)
+mode_profile["label_y"] = mode_profile.apply(lambda r: r["avg_invoice"] + nudge[r["mode"]][1], axis=1)
+
+p2 = (
+    ggplot(mode_profile, aes(x="median_lag", y="avg_invoice"))
+    + geom_point(color="#4b4de6", size=6)
+    + geom_text(aes(x="label_x", y="label_y", label="mode"), size=10, color="#333333")
+    + theme_tufte()
+    + labs(
+        title="Slow Modes Are Expensive Modes \nOne Dot per Transportation Mode",
+        x="Median Days to Invoice",
+        y="Average Invoice Amount",
+        caption="Data :tr_data_22_24.csv ",
+    )
+    + scale_y_continuous(labels=lambda l: [f"${x:,.0f}" for x in l])
+    + theme(figure_size=(12, 7))
+)
+
+ggsave(p2, filename="charts/mode_profile.png", height=7, width=12, units="in", dpi=200)
+
+print("wrote charts/mode_share.png")
+print("wrote charts/mode_profile.png")
+print(composition.pivot(index="family", columns="measure", values="pct").round(1).to_string())
